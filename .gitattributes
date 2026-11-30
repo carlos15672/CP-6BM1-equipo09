@@ -3,3 +3,4 @@
 Makefile             text eol=lf
 practicas/**/*.c     text eol=lf
 practicas/**/*.py    text eol=lf
+proyecto/**/*.py     text eol=lf
