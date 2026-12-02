@@ -144,7 +144,9 @@ def _proceso(rank: int, ws: int, cfg: dict, rutas: dict, salida: str) -> None:
         except RuntimeError:
             pass
 
-    dist.init_process_group(cfg["backend"], init_method=cfg["init_method"], rank=rank, world_size=ws)
+    # device_id fija la GPU de cada proceso para NCCL (y quita el aviso de barrier()).
+    extra = {"device_id": device} if device.type == "cuda" else {}
+    dist.init_process_group(cfg["backend"], init_method=cfg["init_method"], rank=rank, world_size=ws, **extra)
     try:
         dtype = torch.float32 if cfg["dtype"] == "float32" else torch.float64
         epochs, batch_size = cfg["epochs"], cfg["batch_size"]
@@ -155,7 +157,7 @@ def _proceso(rank: int, ws: int, cfg: dict, rutas: dict, salida: str) -> None:
         n = len(y_all)
         trozos = sublotes_del_proceso(n, batch_size, rank, ws)
         X_local = torch.from_numpy(np.concatenate([X_all[i:i + t] for i, t, _ in trozos])).to(device, dtype)
-        y_local = torch.from_numpy(np.concatenate([y_all[i:i + t] for i, t, _ in trozos])).to(device)
+        y_local = torch.from_numpy(np.concatenate([y_all[i:i + t] for i, t, _ in trozos])).to(device, torch.long)
         del X_all, y_all
         pasos, ini = [], 0
         for _, tam, B in trozos:
@@ -164,7 +166,7 @@ def _proceso(rank: int, ws: int, cfg: dict, rutas: dict, salida: str) -> None:
 
         if rank == 0:
             X_test = torch.from_numpy(np.load(rutas["X_test"])).to(device, dtype)
-            y_test = torch.from_numpy(np.load(rutas["y_test"])).to(device)
+            y_test = torch.from_numpy(np.load(rutas["y_test"])).to(device, torch.long)
 
         modelo = MLP(cfg["layer_sizes"], dtype, device)
         ddp = DDP(modelo, device_ids=[rank] if device.type == "cuda" else None)
