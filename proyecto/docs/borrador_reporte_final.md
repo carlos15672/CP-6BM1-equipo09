@@ -59,8 +59,27 @@ Implementación de paralelismo de datos síncrono con `multiprocessing`, `Shared
 - Error máximo en la curva de pérdida por época: $|\Delta L|_{\max} \le 1.11 \times 10^{-15}$.
 - Exactitud en prueba: **100% idéntica** en las 5 semillas (`75.91%`, `76.18%`, `75.96%`, `75.97%`, `76.24%`; promedio `76.052%`).
 
-### 3.3 V3 — Paralelismo Distribuido / GPU (PyTorch DDP)
-`[PENDIENTE INTEGRAR CÓDIGO Y RESULTADOS DE V3 DEL EQUIPO (Colab / Kaggle GPUs T4)]`.
+### 3.3 V3 — PyTorch DistributedDataParallel (`src/mlp_v3_ddp.py`)
+Misma red, mismos datos, mismo orden de lotes y mismas semillas que V1, pero el paralelismo de datos lo hace `torch.distributed`: `p` procesos con una réplica del modelo cada uno, el mini-lote repartido en sub-lotes contiguos (mismo reparto que V2) y los gradientes sincronizados con *all-reduce* por DDP. En CPU se usa el backend **gloo** (1 hilo por proceso) y en GPU el backend **NCCL** (Kaggle, 2 × Tesla T4). DDP promedia los gradientes por defecto; como cada proceso ya divide su pérdida entre el $B$ global, se registra un *hook* (`allreduce_suma`) que los **suma**, igual que el All-Reduce de V2. Detalle del diseño en `docs/guia_v3_ddp.md`.
+
+**Validación de corrección (`src/verificar_v1_v3.py`):** contra `mlp_v1_secuencial.entrenar()` en `float64`, con $p \in \{1, 2, 4, 6, 8\}$, las 5 semillas oficiales y el tamaño `784-1024-10`:
+- Error máximo en pesos finales: $|\Delta W|_{\max} \le 6.1 \times 10^{-16}$; en la curva de pérdida: $|\Delta L|_{\max} \le 1.1 \times 10^{-15}$.
+- Exactitud en prueba idéntica en las 5 semillas (`75.91%`, `76.18%`, `75.96%`, `75.97%`, `76.24%`).
+- No es igualdad bit a bit porque PyTorch usa MKL (y cuBLAS en GPU) en lugar de OpenBLAS, y el orden de las sumas cambia; la diferencia queda en el épsilon de máquina.
+
+**Resultados en CPU (gloo), AMD Ryzen 9 5900HS (8 núcleos / 16 hilos), Windows 11, PyTorch 2.15.0, 5 semillas (`results/v3_cpu_tiempos.csv`, `results/resumen_v3.csv`).** V1 se midió en la misma máquina. "Sin comunicación" es la misma corrida con `ddp.no_sync()` (sin all-reduce; solo sirve para medir el cómputo):
+
+| Tamaño | V1 [s] | V3 $p=1$ [s] | Mejor V3 [s] ($p$) | Speedup | V3 sin comunicación, mismo $p$ [s] | % comunicación |
+|---|---:|---:|---:|---:|---:|---:|
+| `v1_base` (784-128-10, $B=128$) | 2.818 ± 0.043 | 5.165 ± 0.053 | 9.520 ± 0.126 (4) | 0.30× | 3.37 | 64.6% |
+| `v1_512` (784-512-10, $B=512$) | 7.000 ± 0.071 | 8.173 ± 0.104 | 7.420 ± 0.069 (4) | 0.94× | 3.76 | 49.3% |
+| `v1_2048` (784-2048-10, $B=512$) | 19.707 ± 0.095 | 18.343 ± 0.089 | 22.850 ± 0.237 (4) | 0.86× | 10.28 | 55.0% |
+
+*(Insertar figuras `results/v3_cpu_speedup_eficiencia.png`, `results/v3_cpu_leyes_y_desglose.png` y `results/v2_vs_v3_speedup.png`)*
+
+En CPU, V3 **no** acelera a V1: el cómputo sí escala (sin all-reduce, `v1_2048` baja a 10.3 s con $p=4$, $1.92\times$), pero gloo manda los gradientes por *sockets* TCP aunque los procesos estén en la misma máquina, y cada paso pierde ≈ 2.6–3.8 ms en el all-reduce de los 0.8 MB de `v1_base` y ≈ 53–64 ms en el de los 13 MB de `v1_2048`. Eso es entre 49% y 73% del tiempo con $p \ge 2$, y la métrica de Karp-Flatt da $e(p) > 1$ en todos los casos. La comparación con V2 lo deja claro: con la misma partición de datos, V2 llega a $2.08\times$ porque su all-reduce es una suma directa en memoria compartida. En $p = 1$ hay además un costo fijo de PyTorch (despacho de operaciones y autograd) que pesa en el modelo chico (`v1_base`: 5.2 s contra 2.8 s de V1) y desaparece en el grande (`v1_2048`: 18.3 s contra 19.7 s).
+
+**Resultados en GPU (NCCL, Kaggle 2 × T4):** `[PENDIENTE: correr notebooks/v3_kaggle_ddp.ipynb y copiar results/v3_cuda_tiempos.csv y v3_cuda_fp32_tiempos.csv]`.
 
 ---
 

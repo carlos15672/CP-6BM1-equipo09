@@ -4,7 +4,7 @@ Proyecto integrador para la materia de **Cómputo Paralelo** (Grupo 6BM1, Semest
 El objetivo es demostrar y medir la aceleración del entrenamiento de un Perceptrón Multicapa (MLP) sobre **Fashion-MNIST** mediante paralelismo de datos:
 - **V1 — Secuencial oficial (`src/mlp_v1_secuencial.py`):** línea base perfilada en un solo hilo (`threadpool_limits(limits=1)` + `comprobar_hilos()`), 5 semillas `(42..46)` y auto-pruebas por diferencias centrales.
 - **V2 — Memoria compartida (`src/mlp_v2_shm.py`):** paralelismo de datos en CPU con `multiprocessing`, `SharedMemory`, sincronización por barreras y *All-Reduce* paralelo alineado a caché de 64 bytes, validado bit a bit frente a V1.
-- **V3 — Distribuida / GPU:** PyTorch DDP.
+- **V3 — Distribuida / GPU (`src/mlp_v3_ddp.py`):** PyTorch `DistributedDataParallel`, en CPU con backend *gloo* y en Kaggle con 2 GPUs T4 y backend *NCCL*; mismos resultados que V1 (ver [`docs/guia_v3_ddp.md`](docs/guia_v3_ddp.md)).
 
 Integrantes y fichas técnicas de hardware: ver el [README principal](../README.md).
 
@@ -16,6 +16,7 @@ proyecto/
 ├── Computo_secuencial_v1.py       # Borrador inicial de V1
 ├── docs/
 │   ├── guia_v2_y_foster.md        # Diseño con Método de Foster y guía técnica para defensa oral
+│   ├── guia_v3_ddp.md             # Diseño de V3 (DDP), por qué da lo mismo que V1 y cambios en vivo
 │   └── borrador_reporte_final.md  # Borrador completo del reporte final con resultados oficiales V1 vs V2
 ├── src/
 │   ├── dataset.py                 # Descarga y caché automática de Fashion-MNIST (IDX .gz, sin TensorFlow)
@@ -24,12 +25,18 @@ proyecto/
 │   ├── mlp_v2_shm.py              # V2: Paralelismo de datos en memoria compartida
 │   ├── verificar_v1_v2.py         # Verificación automática de equivalencia numérica V1 <-> V2
 │   ├── benchmark_v1_vs_v2.py      # Batería experimental oficial V1 vs V2 (5 semillas 42..46)
-│   └── perfilado_mlp.py           # Perfilado adicional por etapas en arquitecturas float32/float64
+│   ├── perfilado_mlp.py           # Perfilado adicional por etapas en arquitecturas float32/float64
+│   ├── mlp_v3_ddp.py              # V3: PyTorch DDP (gloo en CPU, NCCL en GPU)
+│   ├── verificar_v1_v3.py         # Verificación V1 <-> V3 (pesos, pérdidas y exactitud)
+│   └── benchmark_v3.py            # Batería V1 vs V3 (5 semillas, 3 tamaños, con y sin comunicación)
 ├── scripts/
 │   ├── plot_v1_vs_v2.py           # Tablas y gráficas oficiales V1 vs V2 (Amdahl, Gustafson, Karp-Flatt, Roofline FP64)
 │   ├── run_v2.sh                  # Batería complementaria en float32 (arquitectura 2 capas de Propuesta.md)
 │   ├── plot_v2.py                 # Gráficas complementarias float32
-│   └── roofline_v2.py             # Modelo Roofline complementario float32
+│   ├── roofline_v2.py             # Modelo Roofline complementario float32
+│   └── plot_v3.py                 # Tablas y gráficas de V3 (speedup, eficiencia, leyes, GPU)
+├── notebooks/
+│   └── v3_kaggle_ddp.ipynb        # V3 en Kaggle con 2 x Tesla T4 (NCCL)
 └── results/                       # Archivos CSV y figuras PNG oficiales generadas
 ```
 
@@ -74,3 +81,37 @@ cd ..
 python3 scripts/plot_v1_vs_v2.py
 ```
 Genera en `proyecto/results/`: `v1_perfilado_oficial.csv`, `v1_perfilado_oficial.png`, `v1_vs_v2_tiempos.csv`, `resumen_v1_vs_v2.csv`, `roofline_v1_vs_v2.csv`, `v1_vs_v2_speedup_eficiencia.png`, `v1_vs_v2_leyes_y_desglose.png` y `v1_vs_v2_roofline.png`.
+
+## Instrucciones de Ejecución (V3, PyTorch DDP)
+
+V3 necesita además PyTorch. Versiones con las que se probó en CPU:
+
+| Dependencia | Versión probada |
+|---|---|
+| Python | `3.12.8` (Windows 11) |
+| PyTorch | `2.15.0+cpu` |
+| NumPy | `2.5.5` |
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # en Kaggle ya viene instalado con CUDA
+```
+
+### 1. Verificar que V3 da los mismos resultados que V1
+```bash
+cd proyecto/src
+python3 verificar_v1_v3.py
+```
+
+### 2. Una corrida de V3
+```bash
+python3 mlp_v3_ddp.py --preset v1_base -p 4 --seeds 42,43,44,45,46 --warmup   # CPU, gloo
+python3 mlp_v3_ddp.py --preset v1_base --device cuda -p 2                      # 2 GPUs, NCCL
+```
+
+### 3. Batería V1 vs V3 y gráficas
+```bash
+python3 benchmark_v3.py --device cpu      # results/v3_cpu_tiempos.csv
+cd ..
+python3 scripts/plot_v3.py                # resumen_v3.csv y gráficas v3_*.png
+```
+La parte de GPU se corre en Kaggle con `notebooks/v3_kaggle_ddp.ipynb` (GPU T4 x2); los CSV que descarga (`v3_cuda_tiempos.csv`, `v3_cuda_fp32_tiempos.csv`) se copian a `results/` y se vuelve a correr `plot_v3.py`.
