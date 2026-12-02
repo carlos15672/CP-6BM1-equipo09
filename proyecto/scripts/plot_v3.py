@@ -64,13 +64,21 @@ def resumir(df: pd.DataFrame, fuente: str) -> pd.DataFrame:
             p, tp = int(r["workers"]), float(r["t_mean"])
             s = t1 / tp
             alfa = float(r["sync_mean"]) / tp
+            # En GPU la referencia para escalar es V3 con 1 GPU (contra V1 en CPU el
+            # speedup ya es > p con 1 GPU y Karp-Flatt saldría negativo).
+            ref = s
+            if fuente.startswith("cuda") and r["variant"] != "v1_oficial":
+                una = sub[(sub["variant"] == r["variant"]) & (sub["dtype"] == r["dtype"]) & (sub["workers"] == 1)]
+                ref = float(una["t_mean"].iloc[0]) / tp if not una.empty else np.nan
             d = r.to_dict()
             d.update({
                 "fuente": fuente,
                 "t1_v1": t1,
                 "speedup": s,
                 "efficiency": s / p,
-                "karp_flatt_e": (1.0 / s - 1.0 / p) / (1.0 - 1.0 / p) if p > 1 else np.nan,
+                "speedup_escalamiento": ref,
+                "eficiencia_escalamiento": ref / p,
+                "karp_flatt_e": (1.0 / ref - 1.0 / p) / (1.0 - 1.0 / p) if p > 1 else np.nan,
                 "sync_pct": 100.0 * alfa,
                 "gustafson_speedup": p - alfa * (p - 1),
             })
@@ -231,7 +239,7 @@ def main() -> None:
     res.to_csv(out / "resumen_v3.csv", index=False)
 
     cols = ["fuente", "preset", "variant", "dtype", "workers", "t_mean", "t_std", "speedup", "efficiency",
-            "karp_flatt_e", "sync_pct", "gflops", "test_acc"]
+            "speedup_escalamiento", "karp_flatt_e", "sync_pct", "gflops", "test_acc"]
     print(res[cols].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
 
     cpu = res[res["fuente"] == "cpu"]

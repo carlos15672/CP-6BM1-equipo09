@@ -59,7 +59,7 @@ def _comparar(etiqueta, w_v1, info_v1, ev_v1, r) -> None:
     np.testing.assert_allclose(r["params"], w_v1, rtol=RTOL, atol=ATOL)
     np.testing.assert_allclose(r["epoch_losses"], info_v1["loss_epocas"], rtol=RTOL, atol=ATOL)
     np.testing.assert_allclose(r["test_loss"], ev_v1["test_loss"], rtol=RTOL, atol=ATOL)
-    assert r["test_accuracy"] == ev_v1["accuracy_pct"], (
+    assert abs(r["test_accuracy"] - ev_v1["accuracy_pct"]) < 1e-9, (
         f"{etiqueta}: accuracy V3={r['test_accuracy']} vs V1={ev_v1['accuracy_pct']}")
     print(f"  {etiqueta:28} | {r['seconds']:7.3f} s | loss={r['final_loss']:.6f} | "
           f"acc={r['test_accuracy']:.2f}% | max|dW|={dw:.1e} | max|dL|={dl:.1e} -> [OK]", flush=True)

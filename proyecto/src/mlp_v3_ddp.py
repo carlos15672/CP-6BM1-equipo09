@@ -209,7 +209,9 @@ def _proceso(rank: int, ws: int, cfg: dict, rutas: dict, salida: str) -> None:
             if rank == 0:
                 with torch.no_grad():
                     z = modelo(X_test)
-                    acc = float((z.argmax(dim=1) == y_test).double().mean()) * 100.0
+                    # Igual que V1: aciertos / n * 100 (la media de PyTorch en GPU redondea distinto)
+                    aciertos = int((z.argmax(dim=1) == y_test).sum())
+                    acc = aciertos / len(y_test) * 100.0
                     t_loss = float(suma_perdidas(z, y_test)) / len(y_test)
                 resultados.append({
                     "seed": int(semilla),

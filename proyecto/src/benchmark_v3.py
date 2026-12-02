@@ -168,7 +168,7 @@ def main() -> None:
                         if args.dtype == "float64":
                             np.testing.assert_allclose(r["final_loss"], loss_v1, rtol=1e-10, atol=1e-12)
                             np.testing.assert_allclose(r["test_loss"], tloss_v1, rtol=1e-10, atol=1e-12)
-                            assert r["test_accuracy"] == acc_v1, (
+                            assert abs(r["test_accuracy"] - acc_v1) < 1e-9, (
                                 f"{preset} p={p} semilla {r['seed']}: V3={r['test_accuracy']} V1={acc_v1}")
                         else:
                             print(f"     semilla {r['seed']}: dif. acc vs V1 = {r['test_accuracy'] - acc_v1:+.2f} "
