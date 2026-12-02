@@ -79,7 +79,22 @@ Misma red, mismos datos, mismo orden de lotes y mismas semillas que V1, pero el 
 
 En CPU, V3 **no** acelera a V1: el cómputo sí escala (sin all-reduce, `v1_2048` baja a 10.3 s con $p=4$, $1.92\times$), pero gloo manda los gradientes por *sockets* TCP aunque los procesos estén en la misma máquina, y cada paso pierde ≈ 2.6–3.8 ms en el all-reduce de los 0.8 MB de `v1_base` y ≈ 53–64 ms en el de los 13 MB de `v1_2048`. Eso es entre 49% y 73% del tiempo con $p \ge 2$, y la métrica de Karp-Flatt da $e(p) > 1$ en todos los casos. La comparación con V2 lo deja claro: con la misma partición de datos, V2 llega a $2.08\times$ porque su all-reduce es una suma directa en memoria compartida. En $p = 1$ hay además un costo fijo de PyTorch (despacho de operaciones y autograd) que pesa en el modelo chico (`v1_base`: 5.2 s contra 2.8 s de V1) y desaparece en el grande (`v1_2048`: 18.3 s contra 19.7 s).
 
-**Resultados en GPU (NCCL, Kaggle 2 × T4):** `[PENDIENTE: correr notebooks/v3_kaggle_ddp.ipynb y copiar results/v3_cuda_tiempos.csv y v3_cuda_fp32_tiempos.csv]`.
+**Resultados en GPU (NCCL), Kaggle 2 × Tesla T4 (PCIe, sin NVLink), 5 semillas (`results/v3_cuda_tiempos.csv`, `results/v3_cuda_fp32_tiempos.csv`, `results/resumen_v3.csv`).** V1 se volvió a medir en el CPU de Kaggle (1 hilo), así que el speedup compara contra V1 en esa misma máquina. En `float64` la verificación en GPU da los mismos resultados que V1 con 1 y 2 GPUs ($|\Delta W|_{\max} = 4.4 \times 10^{-16}$, misma exactitud), y el benchmark comprueba la pérdida y la exactitud de las 5 semillas en cada punto. En `float32` ya no es igual bit a bit, pero la exactitud en prueba salió idéntica a la de V1 en las 15 corridas por variante.
+
+| Tamaño | V1 CPU [s] | V3 1 GPU fp64 [s] | V3 2 GPU fp64 [s] | Escalamiento 1→2 GPU (fp64) | V3 1 GPU fp32 [s] | V3 2 GPU fp32 [s] |
+|---|---:|---:|---:|---:|---:|---:|
+| `v1_base` | 4.507 ± 0.043 | 4.054 ± 0.060 (1.11×) | 4.648 ± 0.042 (0.97×) | 0.87× | 4.008 ± 0.068 (1.13×) | 4.565 ± 0.039 (0.99×) |
+| `v1_512` | 7.478 ± 0.021 | 1.667 ± 0.003 (4.49×) | 1.178 ± 0.003 (6.35×) | 1.42× ($e = 0.41$) | 0.614 ± 0.015 (12.17×) | 0.694 ± 0.022 (10.76×) |
+| `v1_2048` | 18.592 ± 0.103 | 4.237 ± 0.012 (4.39×) | 2.944 ± 0.005 (6.32×) | 1.44× ($e = 0.39$) | 0.406 ± 0.004 (45.28×) | 0.532 ± 0.001 (34.60×) |
+
+*(Entre paréntesis: speedup contra V1. Escalamiento = $T_{1\,\text{GPU}} / T_{2\,\text{GPU}}$ de V3; $e$ = Karp-Flatt calculada contra V3 con 1 GPU. Insertar figura `results/v3_gpu.png`)*
+
+- **La GPU sí acelera cuando el modelo es suficientemente grande.** Con 1 T4, `v1_512` y `v1_2048` van 4.4–4.5× más rápido que V1 en `float64` y 12–45× en `float32`. La T4 hace FP64 a 1/32 de su velocidad en FP32, por eso la diferencia tan grande entre precisiones.
+- **En `float64`, pasar de 1 a 2 GPUs escala 1.42–1.44×** (eficiencia ≈ 71–72%, Karp-Flatt $e \approx 0.4$). El cómputo se reduce casi a la mitad (sin all-reduce, `v1_2048` pasa de 4.17 s a 2.19 s), y lo que se pierde es el all-reduce por PCIe: ≈ 3.2 ms por paso para los 13 MB de gradientes de `v1_2048` (≈ 26% del tiempo) y ≈ 0.9 ms para los 3.3 MB de `v1_512`.
+- **En `float32`, 2 GPUs son más lentas que 1** (0.76–0.88×). El cómputo por paso ya es tan corto (≈ 1.4 ms en `v1_2048`) que no se reduce al partir el lote: cada GPU recibe solo 256 imágenes y el tiempo lo dominan el lanzamiento de kernels y el all-reduce, que ahora pesa más que el cómputo que se ahorra. Es el caso que predice Amdahl cuando la fracción de comunicación crece al acelerar la parte paralela.
+- **En `v1_base` la GPU casi no ayuda** (1.1×). Con 128 neuronas y lotes de 128 imágenes, cada operación es demasiado chica para ocupar la GPU, y el tiempo se va en el costo fijo de cada paso (Python, despacho de PyTorch y lanzamiento de kernels). Con 2 GPUs además se agrega el all-reduce, así que empeora.
+
+**Conclusión de V3:** DDP da los mismos resultados que V1 en CPU y en GPU. En una sola CPU no conviene (gloo comunica por TCP y V2 con memoria compartida es mejor), pero en GPU es la versión más rápida del proyecto: hasta 6.3× en `float64` con 2 GPUs y 45× en `float32` con 1 GPU. Agregar una segunda GPU solo ayuda cuando el cómputo por paso es mayor que el costo del all-reduce, como en `float64` con los modelos grandes.
 
 ---
 

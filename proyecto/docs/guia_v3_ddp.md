@@ -56,7 +56,23 @@ Medido en el AMD Ryzen 9 5900HS (Windows 11, PyTorch 2.15.0, 5 semillas):
 - Con `p = 1` en el modelo chico, PyTorch tarda más que NumPy (5.2 s contra 2.8 s): cada operación pasa por el despachador y por autograd, y con matrices de 128 × 784 ese costo fijo se nota. En el modelo grande ya no (18.3 s contra 19.7 s).
 - Conclusión para la defensa: DDP está pensado para **varias GPUs o varias máquinas**, donde NCCL comunica por PCIe/NVLink o por red rápida. En una sola CPU, la memoria compartida (V2) es la opción correcta. Por eso la parte de GPU en Kaggle es la que importa para V3.
 
-## 5. Comandos
+## 5. Qué salió en GPU (Kaggle, 2 × T4) y cómo explicarlo
+
+Medido con 5 semillas. V1 se volvió a medir en el CPU de Kaggle (`results/v3_cuda_tiempos.csv`, `results/v3_cuda_fp32_tiempos.csv`, figura `results/v3_gpu.png`):
+
+| Tamaño | V1 CPU | 1 GPU fp64 | 2 GPU fp64 | 1 GPU fp32 | 2 GPU fp32 |
+|---|---:|---:|---:|---:|---:|
+| `v1_base` | 4.51 s | 1.11× | 0.97× | 1.13× | 0.99× |
+| `v1_512` | 7.48 s | 4.49× | **6.35×** | **12.2×** | 10.8× |
+| `v1_2048` | 18.59 s | 4.39× | **6.32×** | **45.3×** | 34.6× |
+
+- **Mismos resultados que V1** en float64 con 1 y 2 GPUs (`max|ΔW| = 4.4e-16`, misma exactitud en las 5 semillas). En float32 la exactitud también salió igual a V1.
+- **float64, de 1 a 2 GPUs:** escala 1.42–1.44× (Karp-Flatt ≈ 0.4). El cómputo se parte casi a la mitad; lo que se pierde es el all-reduce por PCIe (las T4 no tienen NVLink): ≈ 3.2 ms por paso para los 13 MB de `v1_2048`, ≈ 26% del tiempo.
+- **float32, de 1 a 2 GPUs:** más lento (0.76–0.88×). La T4 hace FP32 32 veces más rápido que FP64, así que el cómputo por paso queda en ≈ 1.4 ms y ya no compensa el all-reduce ni el costo de lanzar kernels con solo 256 imágenes por GPU. Es Amdahl: al acelerar la parte paralela, la comunicación se vuelve la fracción que limita.
+- **`v1_base`:** el modelo es demasiado chico para la GPU; manda el costo fijo por paso (Python + despacho + kernels).
+- Para la defensa: "la segunda GPU ayuda cuando el cómputo por paso es mayor que el all-reduce; en float64 sí, en float32 no".
+
+## 6. Comandos
 
 ```bash
 cd proyecto/src
@@ -68,7 +84,7 @@ cd .. && python scripts/plot_v3.py              # tablas y gráficas
 
 En Kaggle (2 × T4): abrir `notebooks/v3_kaggle_ddp.ipynb` y dar *Run All* (ver las instrucciones de la primera celda).
 
-## 6. Cambios rápidos que pueden pedir en la defensa
+## 7. Cambios rápidos que pueden pedir en la defensa
 
 | Pedido | Cómo |
 |---|---|
