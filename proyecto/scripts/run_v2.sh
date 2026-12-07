@@ -23,7 +23,7 @@ export MKL_NUM_THREADS=1
 export VECLIB_MAXIMUM_THREADS=1
 export NUMEXPR_NUM_THREADS=1
 
-echo "variant,preset,arch,n_samples,batch_size,epochs,workers,rep,seconds,compute_s,sync_s,throughput_img_s,gflops,cpu_over_wall,final_loss,test_accuracy" > "$OUT_CSV"
+echo "variant,preset,arch,n_samples,batch_size,epochs,workers,rep,seed,seconds,compute_s,sync_s,throughput_img_s,gflops,cpu_over_wall,final_loss,test_accuracy,test_loss" > "$OUT_CSV"
 
 for preset in $PRESETS; do
   echo "============================================================"
